@@ -1845,8 +1845,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   TlsSettings dco_decode_tls_settings(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     final arr = raw as List<dynamic>;
-    if (arr.length != 7)
-      throw Exception('unexpected arr length: expect 7 but see ${arr.length}');
+    if (arr.length != 9)
+      throw Exception('unexpected arr length: expect 9 but see ${arr.length}');
     return TlsSettings(
       rootCertSource: dco_decode_root_cert_source(arr[0]),
       trustedRootCertificates: dco_decode_list_list_prim_u_8_strict(arr[1]),
@@ -1855,6 +1855,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minTlsVersion: dco_decode_opt_box_autoadd_tls_version(arr[4]),
       maxTlsVersion: dco_decode_opt_box_autoadd_tls_version(arr[5]),
       sni: dco_decode_bool(arr[6]),
+      echConfigList: dco_decode_list_prim_u_8_strict(arr[7]),
+      maxFragmentSize: dco_decode_u_32(arr[8]),
     );
   }
 
@@ -1866,6 +1868,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
 
   @protected
   int dco_decode_u_16(dynamic raw) {
+    // Codec=Dco (DartCObject based), see doc to use other codecs
+    return raw as int;
+  }
+
+  @protected
+  int dco_decode_u_32(dynamic raw) {
     // Codec=Dco (DartCObject based), see doc to use other codecs
     return raw as int;
   }
@@ -2967,6 +2975,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       deserializer,
     );
     var var_sni = sse_decode_bool(deserializer);
+    var var_echConfigList = sse_decode_list_prim_u_8_strict(deserializer);
+    var var_maxFragmentSize = sse_decode_u_32(deserializer);
     return TlsSettings(
       rootCertSource: var_rootCertSource,
       trustedRootCertificates: var_trustedRootCertificates,
@@ -2975,6 +2985,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
       minTlsVersion: var_minTlsVersion,
       maxTlsVersion: var_maxTlsVersion,
       sni: var_sni,
+      echConfigList: var_echConfigList,
+      maxFragmentSize: var_maxFragmentSize,
     );
   }
 
@@ -2989,6 +3001,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   int sse_decode_u_16(SseDeserializer deserializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     return deserializer.buffer.getUint16();
+  }
+
+  @protected
+  int sse_decode_u_32(SseDeserializer deserializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    return deserializer.buffer.getUint32();
   }
 
   @protected
@@ -4155,6 +4173,8 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
     sse_encode_opt_box_autoadd_tls_version(self.minTlsVersion, serializer);
     sse_encode_opt_box_autoadd_tls_version(self.maxTlsVersion, serializer);
     sse_encode_bool(self.sni, serializer);
+    sse_encode_list_prim_u_8_strict(self.echConfigList, serializer);
+    sse_encode_u_32(self.maxFragmentSize, serializer);
   }
 
   @protected
@@ -4167,6 +4187,12 @@ class RustLibApiImpl extends RustLibApiImplPlatform implements RustLibApi {
   void sse_encode_u_16(int self, SseSerializer serializer) {
     // Codec=Sse (Serialization based), see doc to use other codecs
     serializer.buffer.putUint16(self);
+  }
+
+  @protected
+  void sse_encode_u_32(int self, SseSerializer serializer) {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    serializer.buffer.putUint32(self);
   }
 
   @protected

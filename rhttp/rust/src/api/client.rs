@@ -63,6 +63,26 @@ pub struct TlsSettings {
     pub min_tls_version: Option<TlsVersion>,
     pub max_tls_version: Option<TlsVersion>,
     pub sni: bool,
+    /// Raw ECHConfigList bytes (the `ech=` parameter of the domain's HTTPS
+    /// DNS record, base64-decoded). Empty means no ECH. When non-empty, the
+    /// client is built with an ECH-enabled rustls `ClientConfig` via
+    /// `use_preconfigured_tls`. The config is bound to the domain the bytes
+    /// were fetched for, so the resulting client must only be used for that
+    /// one domain. rhttp's one-shot requests create a fresh client per
+    /// request, which satisfies this; never put an ECH client into a reused
+    /// `RhttpClient`.
+    pub ech_config_list: Vec<u8>,
+
+    /// Maximum TLS record fragment size in bytes (0 = off). When set, the
+    /// rustls `ClientConfig.max_fragment_size` is set, splitting handshake
+    /// records (including the ClientHello) into records of at most this
+    /// size — same idea as Cromite's fragmentation. rustls enforces a
+    /// minimum of 32 bytes; smaller values are clamped to 32. This is a
+    /// fallback for when ECH is unavailable or fails: it only hides the
+    /// SNI from DPI that does not reassemble records, and it is less
+    /// reliable than ECH (a resumed session's short hello fits in a single
+    /// record), so ECH stays the primary path.
+    pub max_fragment_size: u32,
 }
 
 pub enum RootCertSource {
@@ -217,56 +237,82 @@ fn create_client(settings: ClientSettings) -> Result<RequestClient, RhttpError> 
                 })
                 .collect::<Result<Vec<Certificate>, RhttpError>>()?;
 
-            match tls_settings.root_cert_source {
-                RootCertSource::Platform => {
-                    // Add custom certs if not empty, otherwise, keep platform verifier as is
-                    if !custom_certs.is_empty() {
-                        client = client.tls_certs_merge(custom_certs);
+            // Custom TLS: ECH and/or TLS record fragmentation. If either is
+            // requested, try to build a preconfigured rustls ClientConfig
+            // and hand it to reqwest as-is. Any failure falls back to the
+            // plain builder path below.
+            let custom_tls =
+                if tls_settings.ech_config_list.is_empty() && tls_settings.max_fragment_size == 0 {
+                    None
+                } else {
+                    build_custom_tls_config(
+                        &tls_settings,
+                        &custom_certs,
+                        settings.http_version_pref,
+                        &tls_settings.ech_config_list,
+                        tls_settings.max_fragment_size,
+                    )
+                };
+
+            if let Some(tls) = custom_tls {
+                log::info!(
+                    "Custom TLS config for this request (ECH: {}, fragment size: {})",
+                    !tls_settings.ech_config_list.is_empty(),
+                    tls_settings.max_fragment_size,
+                );
+                client = client.use_preconfigured_tls(tls);
+            } else {
+                match tls_settings.root_cert_source {
+                    RootCertSource::Platform => {
+                        // Add custom certs if not empty, otherwise, keep platform verifier as is
+                        if !custom_certs.is_empty() {
+                            client = client.tls_certs_merge(custom_certs);
+                        }
+                    }
+                    RootCertSource::Webpki => {
+                        let mut certs = custom_certs;
+                        certs.extend(webpki_root_certs()?);
+                        client = client.tls_certs_only(certs);
+                    }
+                    RootCertSource::None => {
+                        client = client.tls_certs_only(custom_certs);
                     }
                 }
-                RootCertSource::Webpki => {
-                    let mut certs = custom_certs;
-                    certs.extend(webpki_root_certs()?);
-                    client = client.tls_certs_only(certs);
+
+                if !tls_settings.verify_certificates {
+                    client = client.danger_accept_invalid_certs(true);
                 }
-                RootCertSource::None => {
-                    client = client.tls_certs_only(custom_certs);
+
+                if let Some(client_certificate) = tls_settings.client_certificate {
+                    let identity = &[
+                        client_certificate.certificate.as_slice(),
+                        "\n".as_bytes(),
+                        client_certificate.private_key.as_slice(),
+                    ]
+                    .concat();
+
+                    client = client.identity(
+                        reqwest::Identity::from_pem(identity)
+                            .map_err(|e| RhttpError::RhttpUnknownError(format!("{e:?}")))?,
+                    );
                 }
-            }
 
-            if !tls_settings.verify_certificates {
-                client = client.danger_accept_invalid_certs(true);
-            }
+                if let Some(min_tls_version) = tls_settings.min_tls_version {
+                    client = client.min_tls_version(match min_tls_version {
+                        TlsVersion::Tls1_2 => tls::Version::TLS_1_2,
+                        TlsVersion::Tls1_3 => tls::Version::TLS_1_3,
+                    });
+                }
 
-            if let Some(client_certificate) = tls_settings.client_certificate {
-                let identity = &[
-                    client_certificate.certificate.as_slice(),
-                    "\n".as_bytes(),
-                    client_certificate.private_key.as_slice(),
-                ]
-                .concat();
+                if let Some(max_tls_version) = tls_settings.max_tls_version {
+                    client = client.max_tls_version(match max_tls_version {
+                        TlsVersion::Tls1_2 => tls::Version::TLS_1_2,
+                        TlsVersion::Tls1_3 => tls::Version::TLS_1_3,
+                    });
+                }
 
-                client = client.identity(
-                    reqwest::Identity::from_pem(identity)
-                        .map_err(|e| RhttpError::RhttpUnknownError(format!("{e:?}")))?,
-                );
-            }
-
-            if let Some(min_tls_version) = tls_settings.min_tls_version {
-                client = client.min_tls_version(match min_tls_version {
-                    TlsVersion::Tls1_2 => tls::Version::TLS_1_2,
-                    TlsVersion::Tls1_3 => tls::Version::TLS_1_3,
-                });
-            }
-
-            if let Some(max_tls_version) = tls_settings.max_tls_version {
-                client = client.max_tls_version(match max_tls_version {
-                    TlsVersion::Tls1_2 => tls::Version::TLS_1_2,
-                    TlsVersion::Tls1_3 => tls::Version::TLS_1_3,
-                });
-            }
-
-            client = client.tls_sni(tls_settings.sni);
+                client = client.tls_sni(tls_settings.sni);
+            } // end of non-ECH path
         } else {
             // No TLS settings supplied: respect the default root cert source (Webpki).
             client = client.tls_certs_only(webpki_root_certs()?);
@@ -335,6 +381,147 @@ fn create_client(settings: ClientSettings) -> Result<RequestClient, RhttpError> 
         throw_on_status_code: settings.throw_on_status_code,
         cancel_token: CancellationToken::new(),
     })
+}
+
+/// Build a rustls `ClientConfig` with ECH and/or TLS record fragmentation,
+/// mirroring reqwest 0.13's default TLS config construction as closely as
+/// possible (same root trust source, same ALPN rules, same TLS version
+/// filtering), except that `with_ech` pins TLS to 1.3 when ECH is used.
+///
+/// Returns `None` when the custom config cannot be applied; the caller then
+/// falls back to the plain reqwest builder path (same behavior as before,
+/// just without ECH/fragmentation). Fallback cases: certificate verification
+/// disabled, client certificate present, custom root certificates present
+/// (custom roots are not supported yet), invalid ECH bytes, or (ECH only)
+/// max TLS version below 1.3.
+fn build_custom_tls_config(
+    tls_settings: &TlsSettings,
+    custom_certs: &[Certificate],
+    http_version_pref: HttpVersionPref,
+    ech_config_list: &[u8],
+    max_fragment_size: u32,
+) -> Option<rustls::ClientConfig> {
+    if !tls_settings.verify_certificates {
+        log::warn!("Custom TLS disabled: certificate verification is off");
+        return None;
+    }
+    if tls_settings.client_certificate.is_some() {
+        log::warn!("Custom TLS disabled: client certificate is set");
+        return None;
+    }
+    if !custom_certs.is_empty() {
+        log::warn!("Custom TLS disabled: custom root certificates are set");
+        return None;
+    }
+    let use_ech = !ech_config_list.is_empty();
+    if use_ech && matches!(tls_settings.max_tls_version, Some(TlsVersion::Tls1_2)) {
+        log::warn!("ECH disabled: max TLS version is 1.2 (ECH requires 1.3)");
+        return None;
+    }
+
+    // TLS versions, same filtering as reqwest's default construction
+    // (only used on the non-ECH path; with_ech pins TLS 1.3 itself).
+    let mut versions = rustls::ALL_VERSIONS.to_vec();
+    if matches!(tls_settings.min_tls_version, Some(TlsVersion::Tls1_3)) {
+        versions.retain(|v| v.version == rustls::version::TLS13.version);
+    }
+    if matches!(tls_settings.max_tls_version, Some(TlsVersion::Tls1_2)) {
+        versions.retain(|v| v.version == rustls::version::TLS12.version);
+    }
+    if versions.is_empty() {
+        log::warn!("Custom TLS disabled: empty supported TLS versions");
+        return None;
+    }
+
+    // Same provider resolution as reqwest: process default if installed,
+    // otherwise the aws-lc-rs default.
+    let provider = rustls::crypto::CryptoProvider::get_default()
+        .map(|provider| provider.clone())
+        .unwrap_or_else(|| Arc::new(rustls::crypto::aws_lc_rs::default_provider()));
+
+    let builder = if use_ech {
+        let ech_config = match rustls::client::EchConfig::new(
+            ech_config_list.into(),
+            rustls::crypto::aws_lc_rs::hpke::ALL_SUPPORTED_SUITES,
+        ) {
+            Ok(config) => config,
+            Err(e) => {
+                log::warn!("ECH disabled: invalid ECH config list: {e:?}");
+                return None;
+            }
+        };
+        match rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_ech(rustls::client::EchMode::Enable(ech_config))
+        {
+            Ok(builder) => builder,
+            Err(e) => {
+                log::warn!("ECH disabled: with_ech failed: {e:?}");
+                return None;
+            }
+        }
+    } else {
+        match rustls::ClientConfig::builder_with_provider(provider.clone())
+            .with_protocol_versions(&versions)
+        {
+            Ok(builder) => builder,
+            Err(e) => {
+                log::warn!("Custom TLS disabled: with_protocol_versions failed: {e:?}");
+                return None;
+            }
+        }
+    };
+
+    // Certificate verifier: same trust source as the plain path.
+    let builder = match tls_settings.root_cert_source {
+        RootCertSource::Platform => {
+            let verifier = match rustls_platform_verifier::Verifier::new(provider.clone()) {
+                Ok(verifier) => verifier,
+                Err(e) => {
+                    log::warn!("Custom TLS disabled: platform verifier failed: {e:?}");
+                    return None;
+                }
+            };
+            builder
+                .dangerous()
+                .with_custom_certificate_verifier(Arc::new(verifier))
+        }
+        RootCertSource::Webpki => {
+            let mut store = rustls::RootCertStore::empty();
+            let (added, _) = store.add_parsable_certificates(
+                webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned(),
+            );
+            if added == 0 {
+                log::warn!("Custom TLS disabled: no webpki roots loaded");
+                return None;
+            }
+            builder.with_root_certificates(Arc::new(store))
+        }
+        RootCertSource::None => {
+            builder.with_root_certificates(Arc::new(rustls::RootCertStore::empty()))
+        }
+    };
+
+    let mut tls = builder.with_no_client_auth();
+    tls.enable_sni = tls_settings.sni;
+    // ALPN: same rules as reqwest's default config (h3 is QUIC-only, so the
+    // TCP config gets no ALPN for the Http3 preference, same as reqwest).
+    tls.alpn_protocols = match http_version_pref {
+        HttpVersionPref::Http10 | HttpVersionPref::Http11 => vec!["http/1.1".into()],
+        HttpVersionPref::Http2 => vec!["h2".into()],
+        HttpVersionPref::Http3 => vec![],
+        HttpVersionPref::All => vec!["h2".into(), "http/1.1".into()],
+    };
+    // TLS record fragmentation: split handshake records (including the
+    // ClientHello) into records of at most this many plaintext bytes.
+    // rustls enforces a minimum of 32 bytes.
+    if max_fragment_size > 0 {
+        if max_fragment_size < 32 {
+            log::warn!("Fragment size {max_fragment_size} is below rustls minimum 32, clamping");
+        }
+        tls.max_fragment_size = Some(max_fragment_size.max(32) as usize);
+    }
+
+    Some(tls)
 }
 
 /// The webpki (Mozilla) root certificates bundled with the crate.

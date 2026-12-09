@@ -251,6 +251,22 @@ class TlsSettings {
   /// Enable TLS Server Name Indication (SNI).
   final bool sni;
 
+  /// Raw ECH config list bytes (the `ech=` parameter of the domain's HTTPS
+  /// DNS record, base64-decoded). Null (default) means no ECH. When set, the
+  /// Rust side builds an ECH-enabled TLS config for this client. The config
+  /// is bound to one domain; rhttp's one-shot requests create a fresh client
+  /// per request, so this is safe.
+  final Uint8List? echConfigList;
+
+  /// Maximum TLS record fragment size in bytes. Null (default) means off.
+  /// When set, the Rust side sets `ClientConfig.max_fragment_size`,
+  /// splitting handshake records (including the ClientHello) into records
+  /// of at most this size — same idea as Cromite's fragmentation. It is a
+  /// fallback for when ECH is unavailable: it only hides the SNI from DPI
+  /// that does not reassemble records, and it is less reliable than ECH.
+  /// Values below 32 are clamped to 32 by the Rust side.
+  final int? maxFragmentSize;
+
   const TlsSettings({
     this.rootCertSource = RootCertSource.webpki,
     this.trustedRootCertificates = const [],
@@ -259,6 +275,8 @@ class TlsSettings {
     this.minTlsVersion,
     this.maxTlsVersion,
     this.sni = true,
+    this.echConfigList,
+    this.maxFragmentSize,
   });
 }
 
@@ -455,6 +473,8 @@ extension on TlsSettings {
       minTlsVersion: minTlsVersion,
       maxTlsVersion: maxTlsVersion,
       sni: sni,
+      echConfigList: echConfigList ?? Uint8List(0),
+      maxFragmentSize: maxFragmentSize ?? 0,
     );
   }
 }

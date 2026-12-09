@@ -1620,6 +1620,8 @@ impl SseDecode for crate::api::client::TlsSettings {
         let mut var_maxTlsVersion =
             <Option<crate::api::client::TlsVersion>>::sse_decode(deserializer);
         let mut var_sni = <bool>::sse_decode(deserializer);
+        let mut var_echConfigList = <Vec<u8>>::sse_decode(deserializer);
+        let mut var_maxFragmentSize = <u32>::sse_decode(deserializer);
         return crate::api::client::TlsSettings {
             root_cert_source: var_rootCertSource,
             trusted_root_certificates: var_trustedRootCertificates,
@@ -1628,6 +1630,8 @@ impl SseDecode for crate::api::client::TlsSettings {
             min_tls_version: var_minTlsVersion,
             max_tls_version: var_maxTlsVersion,
             sni: var_sni,
+            ech_config_list: var_echConfigList,
+            max_fragment_size: var_maxFragmentSize,
         };
     }
 }
@@ -1648,6 +1652,13 @@ impl SseDecode for u16 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
         deserializer.cursor.read_u16::<NativeEndian>().unwrap()
+    }
+}
+
+impl SseDecode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_decode(deserializer: &mut flutter_rust_bridge::for_generated::SseDeserializer) -> Self {
+        deserializer.cursor.read_u32::<NativeEndian>().unwrap()
     }
 }
 
@@ -2347,6 +2358,8 @@ impl flutter_rust_bridge::IntoDart for crate::api::client::TlsSettings {
             self.min_tls_version.into_into_dart().into_dart(),
             self.max_tls_version.into_into_dart().into_dart(),
             self.sni.into_into_dart().into_dart(),
+            self.ech_config_list.into_into_dart().into_dart(),
+            self.max_fragment_size.into_into_dart().into_dart(),
         ]
         .into_dart()
     }
@@ -3200,6 +3213,8 @@ impl SseEncode for crate::api::client::TlsSettings {
         <Option<crate::api::client::TlsVersion>>::sse_encode(self.min_tls_version, serializer);
         <Option<crate::api::client::TlsVersion>>::sse_encode(self.max_tls_version, serializer);
         <bool>::sse_encode(self.sni, serializer);
+        <Vec<u8>>::sse_encode(self.ech_config_list, serializer);
+        <u32>::sse_encode(self.max_fragment_size, serializer);
     }
 }
 
@@ -3223,6 +3238,13 @@ impl SseEncode for u16 {
     // Codec=Sse (Serialization based), see doc to use other codecs
     fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
         serializer.cursor.write_u16::<NativeEndian>(self).unwrap();
+    }
+}
+
+impl SseEncode for u32 {
+    // Codec=Sse (Serialization based), see doc to use other codecs
+    fn sse_encode(self, serializer: &mut flutter_rust_bridge::for_generated::SseSerializer) {
+        serializer.cursor.write_u32::<NativeEndian>(self).unwrap();
     }
 }
 

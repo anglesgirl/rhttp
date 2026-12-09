@@ -9,7 +9,7 @@ import 'package:flutter_rust_bridge/flutter_rust_bridge_for_generated.dart';
 import 'package:freezed_annotation/freezed_annotation.dart' hide protected;
 part 'client.freezed.dart';
 
-// These functions are ignored because they are not marked as `pub`: `create_client`, `new_default`, `new`
+// These functions are ignored because they are not marked as `pub`: `build_custom_tls_config`, `create_client`, `new_default`, `new`, `webpki_root_certs`
 // These types are ignored because they are neither used by any `pub` functions nor (for structs and enums) marked `#[frb(unignore)]`: `DynamicDnsSettings`, `DynamicResolver`, `StaticResolver`
 // These function are ignored because they are on traits that is not defined in current crate (put an empty `#[frb]` on it to unignore): `clone`, `resolve`, `resolve`
 
@@ -237,6 +237,27 @@ class TlsSettings {
   final TlsVersion? maxTlsVersion;
   final bool sni;
 
+  /// Raw ECHConfigList bytes (the `ech=` parameter of the domain's HTTPS
+  /// DNS record, base64-decoded). Empty means no ECH. When non-empty, the
+  /// client is built with an ECH-enabled rustls `ClientConfig` via
+  /// `use_preconfigured_tls`. The config is bound to the domain the bytes
+  /// were fetched for, so the resulting client must only be used for that
+  /// one domain. rhttp's one-shot requests create a fresh client per
+  /// request, which satisfies this; never put an ECH client into a reused
+  /// `RhttpClient`.
+  final Uint8List echConfigList;
+
+  /// Maximum TLS record fragment size in bytes (0 = off). When set, the
+  /// rustls `ClientConfig.max_fragment_size` is set, splitting handshake
+  /// records (including the ClientHello) into records of at most this
+  /// size — same idea as Cromite's fragmentation. rustls enforces a
+  /// minimum of 32 bytes; smaller values are clamped to 32. This is a
+  /// fallback for when ECH is unavailable or fails: it only hides the
+  /// SNI from DPI that does not reassemble records, and it is less
+  /// reliable than ECH (a resumed session's short hello fits in a single
+  /// record), so ECH stays the primary path.
+  final int maxFragmentSize;
+
   const TlsSettings({
     required this.rootCertSource,
     required this.trustedRootCertificates,
@@ -245,6 +266,8 @@ class TlsSettings {
     this.minTlsVersion,
     this.maxTlsVersion,
     required this.sni,
+    required this.echConfigList,
+    required this.maxFragmentSize,
   });
 
   @override
@@ -255,7 +278,9 @@ class TlsSettings {
       clientCertificate.hashCode ^
       minTlsVersion.hashCode ^
       maxTlsVersion.hashCode ^
-      sni.hashCode;
+      sni.hashCode ^
+      echConfigList.hashCode ^
+      maxFragmentSize.hashCode;
 
   @override
   bool operator ==(Object other) =>
@@ -268,7 +293,9 @@ class TlsSettings {
           clientCertificate == other.clientCertificate &&
           minTlsVersion == other.minTlsVersion &&
           maxTlsVersion == other.maxTlsVersion &&
-          sni == other.sni;
+          sni == other.sni &&
+          echConfigList == other.echConfigList &&
+          maxFragmentSize == other.maxFragmentSize;
 }
 
 enum TlsVersion {
