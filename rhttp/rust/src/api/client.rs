@@ -262,14 +262,13 @@ fn create_client(settings: ClientSettings) -> Result<RequestClient, RhttpError> 
                 );
                 client = client.use_preconfigured_tls(tls);
             } else {
+                // NOTE: the platform verifier is deliberately not used:
+                // its OCSP/CRL check reports valid certificates as
+                // Revoked when the responder is unreachable (see
+                // build_custom_tls_config). Both trust sources use the
+                // bundled Mozilla roots.
                 match tls_settings.root_cert_source {
-                    RootCertSource::Platform => {
-                        // Add custom certs if not empty, otherwise, keep platform verifier as is
-                        if !custom_certs.is_empty() {
-                            client = client.tls_certs_merge(custom_certs);
-                        }
-                    }
-                    RootCertSource::Webpki => {
+                    RootCertSource::Platform | RootCertSource::Webpki => {
                         let mut certs = custom_certs;
                         certs.extend(webpki_root_certs()?);
                         client = client.tls_certs_only(certs);
@@ -472,20 +471,21 @@ fn build_custom_tls_config(
     };
 
     // Certificate verifier: same trust source as the plain path.
+    //
+    // NOTE: the platform verifier is deliberately NOT used here, even
+    // when RootCertSource::Platform is requested. It runs an OCSP/CRL
+    // revocation check through Android's PKIX validator, and when the
+    // OCSP/CRL responder is unreachable (common on networks that reset
+    // connections to Google) it reports valid certificates as Revoked
+    // -- a false positive that broke real sites: Cloudflare
+    // certificates, verified not revoked by SSL Labs, were rejected
+    // this way, intermittently (the same host returned 200 and
+    // Revoked in one session, as the responder flapped). webpki
+    // performs no revocation checking, so it cannot produce that
+    // error. The bundled Mozilla roots are used for every trust
+    // source.
     let builder = match tls_settings.root_cert_source {
-        RootCertSource::Platform => {
-            let verifier = match rustls_platform_verifier::Verifier::new(provider.clone()) {
-                Ok(verifier) => verifier,
-                Err(e) => {
-                    log::warn!("Custom TLS disabled: platform verifier failed: {e:?}");
-                    return None;
-                }
-            };
-            builder
-                .dangerous()
-                .with_custom_certificate_verifier(Arc::new(verifier))
-        }
-        RootCertSource::Webpki => {
+        RootCertSource::Platform | RootCertSource::Webpki => {
             let mut store = rustls::RootCertStore::empty();
             let (added, _) = store.add_parsable_certificates(
                 webpki_root_certs::TLS_SERVER_ROOT_CERTS.iter().cloned(),
