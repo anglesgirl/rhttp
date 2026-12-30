@@ -35,7 +35,7 @@ plugins {
     id("com.android.library")
 }
 
-apply(plugin = "org.jetbrains.kotlin.android")
+# AGP 9 built-in Kotlin: applying org.jetbrains.kotlin.android is an error.
 
 android {
     namespace = "com.flutter_rust_bridge.rhttp"
@@ -61,11 +61,6 @@ android {
     }
 }
 
-project.extensions.configure(org.jetbrains.kotlin.gradle.dsl.KotlinAndroidProjectExtension::class.java) {
-    compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
-    }
-}
 
 apply(from = "../cargokit/gradle/plugin.gradle")
 
