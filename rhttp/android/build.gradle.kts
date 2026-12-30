@@ -35,7 +35,7 @@ plugins {
     id("com.android.library")
 }
 
-# AGP 9 built-in Kotlin: applying org.jetbrains.kotlin.android is an error.
+// AGP 9 built-in Kotlin: applying org.jetbrains.kotlin.android is an error.
 
 android {
     namespace = "com.flutter_rust_bridge.rhttp"
